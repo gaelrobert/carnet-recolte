@@ -128,7 +128,7 @@ h2 { margin: 24px 0 8px; font: 700 18px/1.3 var(--serif); }
 .button.danger-outline { border-color: var(--russet); color: var(--russet); }
 .button:disabled, .button[aria-disabled="true"] { opacity: .5; cursor: default; }
 .button input, .small input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 0; }
-:is(.button, .small, .card, .back, .brand, .lang, .view-choice, .backup-strip, summary, .grid a):focus-visible,
+:is(.button, .small, .card, .back, .brand, .lang, .view-choice, .backup-strip, summary, .grid a, .trees a):focus-visible,
 :is(.button, .small):focus-within {
   outline: 3px solid var(--russet);
   outline-offset: 2px;
@@ -192,23 +192,68 @@ h2 { margin: 24px 0 8px; font: 700 18px/1.3 var(--serif); }
 .card-status.ok { color: var(--ok); font-weight: 700; }
 .card-line { display: block; color: var(--muted); font-size: 15px; line-height: 1.35; }
 
-.meter { height: 8px; margin: 4px 0 14px; overflow: hidden; border-radius: 4px; background: var(--line); }
-.meter span { display: block; height: 100%; background: var(--leaf); transition: width .3s; }
-
-.tracker { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.step { display: grid; grid-template-columns: 1fr auto; column-gap: 4px; font-size: 13px; color: var(--muted); }
-.step-label { white-space: nowrap; }
-.step-count { font-variant-numeric: tabular-nums; }
-.step-bar { grid-column: 1 / -1; height: 6px; margin-top: 3px; overflow: hidden; border-radius: 3px; background: var(--line); }
-.step-bar span { display: block; height: 100%; background: var(--muted); }
-.step.current { color: var(--ink); font-weight: 700; }
-.step.current .step-bar span { background: var(--leaf); }
-.step.done .step-bar span { background: var(--ok); }
+/* The bar's fill is a plain block of set width inside a rounded track: no clipping is needed. */
+.meter { height: 8px; margin: 4px 0 8px; border-radius: 4px; background: var(--line); }
+.meter span { display: block; max-width: 100%; height: 100%; border-radius: 4px; background: var(--leaf); }
+.card .meter { margin: 0 0 6px; }
 
 .variety-title { margin-bottom: 2px; }
-.stage { margin: 0 0 12px; color: var(--muted); font-size: 15px; }
-.stage-test { color: var(--russet); font-weight: 600; }
+.advice { margin: 0 0 6px; color: var(--muted); font-size: 15px; line-height: 1.35; }
+.advice.ok { color: var(--ok); font-weight: 600; }
 .goal { margin: 12px 0 0; color: var(--warn); font-size: 15px; font-weight: 600; }
+
+.prompt {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+}
+.prompt p { margin: 2px 0 10px; color: var(--muted); font-size: 15px; }
+
+.tree-pick { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-size: 15px; font-weight: 600; }
+/* 17 px keeps iPhones from zooming in when the list opens. */
+.tree-pick select {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--ink);
+  font: 17px var(--sans);
+}
+.photo-tree { margin-top: 14px; }
+
+/* Same fixed-size cells as the photo grid (see .grid). The name under each picture may wrap. */
+.trees {
+  --cell: calc((min(100vw, 520px) - 44px) / 4);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.trees a { display: block; min-width: 0; border-radius: 6px; color: var(--ink); text-decoration: none; }
+.trees img, .tree-blank, .tree-add-box { display: block; width: 100%; height: var(--cell); border-radius: 6px; }
+.trees img { background: var(--line); object-fit: cover; }
+.tree-blank { display: flex; align-items: center; justify-content: center; background: var(--line); color: var(--muted); }
+.tree-blank svg { width: 55%; height: 55%; }
+.tree-add-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px dashed var(--muted);
+  color: var(--muted);
+  font: 300 36px/1 var(--sans);
+}
+.tree-name { display: block; margin-top: 4px; font-size: 13px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.tree-count { display: block; color: var(--muted); font-size: 12px; line-height: 1.25; }
+
+.day-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 10px; }
+.day-meta { color: var(--muted); font: 400 13px/1.3 var(--sans); }
 .goal.ok { color: var(--ok); }
 
 .feedback {

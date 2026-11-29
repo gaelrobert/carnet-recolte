@@ -4,7 +4,8 @@ const PREFIX = 'carnet-recolte-';
 // deletes the model kept for that check (carnet-recolte-model-v1, about 36 MB).
 // v7: photo thumbnails no longer drawn as separate layers (did not fix the iPhone bug).
 // v8: thumbnails get a fixed size instead of aspect-ratio, and are no longer lazy-loaded.
-const CACHE = `${PREFIX}v8`;
+// v9: trees for each variety, and picking days shown by date (storage moves to version 3).
+const CACHE = `${PREFIX}v9`;
 const SHELL = [
   './',
   'index.html',

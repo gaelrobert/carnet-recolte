@@ -3,7 +3,10 @@ import * as store from './store.js';
 import { processPhoto } from './photo.js';
 import { buildExport } from './zip.js';
 
-const GOALS = { day1: 10, day2: 10, test: 6 };
+/* The first two picking days of a variety teach recognition (10 photos each); any later day checks it
+   (6 photos in all). Pomologue splits the days the same way. Photos may be taken on as many days as wanted. */
+const LEARN_DAYS = 2;
+const GOALS = { learn: 10, check: 6 };
 const VIEWS = ['side', 'stem', 'eye'];
 const ATTRIBUTES = new Set(['capture', 'accept', 'for', 'role', 'href', 'rows']);
 
@@ -73,9 +76,13 @@ function localDay(date = new Date()) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-function showDay(day) {
+function showDay(day, weekday = false) {
   const [year, month, date] = day.split('-').map(Number);
-  return new Date(year, month - 1, date).toLocaleDateString(state.lang === 'fr' ? 'fr-FR' : 'en-GB', { day: 'numeric', month: 'long' });
+  const options = { day: 'numeric', month: 'long' };
+  if (weekday) options.weekday = 'long';
+  if (year !== new Date().getFullYear()) options.year = 'numeric';
+  const text = new Date(year, month - 1, date).toLocaleDateString(state.lang === 'fr' ? 'fr-FR' : 'en-GB', options);
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function showSize(bytes) {
@@ -86,17 +93,85 @@ function showSize(bytes) {
 
 function summarize(photos) {
   const days = [...new Set(photos.map((photo) => photo.day))].sort();
-  const onDay = (index) => photos.filter((photo) => photo.day === days[index]).length;
-  const test = photos.filter((photo) => days.indexOf(photo.day) >= 2).length;
-  const counts = { day1: onDay(0), day2: onDay(1), test };
-  const complete = counts.day1 >= GOALS.day1 && counts.day2 >= GOALS.day2 && counts.test >= GOALS.test;
-  return { days, counts, complete };
+  const perDay = new Map(days.map((day) => [day, 0]));
+  photos.forEach((photo) => perDay.set(photo.day, perDay.get(photo.day) + 1));
+  const learn = Array.from({ length: LEARN_DAYS }, (_, index) => perDay.get(days[index]) ?? 0);
+  const check = days.slice(LEARN_DAYS).reduce((sum, day) => sum + perDay.get(day), 0);
+  const complete = learn.every((n) => n >= GOALS.learn) && check >= GOALS.check;
+  const done = learn.reduce((sum, n) => sum + Math.min(n, GOALS.learn), 0) + Math.min(check, GOALS.check);
+  const progress = done / (LEARN_DAYS * GOALS.learn + GOALS.check);
+  return { days, perDay, learn, check, complete, progress };
 }
 
-function stageFor(days, today) {
-  const rank = days.includes(today) ? days.indexOf(today) : days.length;
-  return rank === 0 ? 'day1' : rank === 1 ? 'day2' : 'test';
+/* Whether photos taken on this day (today included, before its first photo) teach recognition. */
+function isLearningDay(days, day) {
+  return (days.includes(day) ? days.indexOf(day) : days.length) < LEARN_DAYS;
 }
+
+function advice({ days, perDay, check, complete }, today) {
+  if (complete) return { text: t('allDone'), ok: true };
+  const todays = perDay.get(today) ?? 0;
+  if (isLearningDay(days, today)) {
+    return { text: todays >= GOALS.learn ? t('needNewDay') : t('todayLearn', { goal: GOALS.learn, n: todays }) };
+  }
+  if (check >= GOALS.check) return { text: t('learnShort', { goal: GOALS.learn }) };
+  return { text: t('todayCheck', { photos: photosText(GOALS.check - check) }) };
+}
+
+function meter(progress) {
+  return h('div', { class: 'meter', 'aria-hidden': 'true' }, h('span', { style: `width:${Math.round(progress * 100)}%` }));
+}
+
+/* The current tree for new apple photos: the one chosen, or the only one. '' means "not specified". */
+function currentTree(variety, trees) {
+  if (variety.currentTreeId == null) return trees.length === 1 ? trees[0] : null;
+  return trees.find((tree) => tree.id === variety.currentTreeId) ?? null;
+}
+
+function treePicker(trees, selected, onchange) {
+  return h('label', { class: 'tree-pick' },
+    h('span', {}, t('treeLabel')),
+    h('select', { onchange: (event) => onchange(event.target.value || '') },
+      trees.map((tree) => h('option', { value: tree.id, selected: tree.id === selected?.id }, tree.label)),
+      h('option', { value: '', selected: !selected }, t('noTree'))));
+}
+
+const TREE_ICON = '<path d="M32 58V36M32 44l-8-6M32 40l7-5"/><path d="M20 38c-8 0-12-6-10-12 1-5 6-7 9-6 0-8 6-14 13-14s13 6 13 14c3-1 8 1 9 6 2 6-2 12-10 12Z"/>';
+
+function treeTiles(trees, photos, varietyId) {
+  return h('ul', { class: 'trees' },
+    trees.map((tree) => h('li', {}, h('a', { href: `#/tree/${tree.id}` },
+      tree.photo ? thumbImage(tree, '') : treeBlank(),
+      h('span', { class: 'tree-name' }, tree.label),
+      h('span', { class: 'tree-count' }, photosText(photos.filter((photo) => photo.treeId === tree.id).length))))),
+    h('li', {}, h('a', { href: `#/addtree/${varietyId}` },
+      h('span', { class: 'tree-add-box', 'aria-hidden': 'true' }, '+'),
+      h('span', { class: 'tree-name' }, t('addTree')))));
+}
+
+function treeBlank() {
+  const box = h('span', { class: 'tree-blank', 'aria-hidden': 'true' });
+  box.innerHTML = `<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">${TREE_ICON}</svg>`;
+  return box;
+}
+
+/* Apple photos grouped by picking day, newest day first. `days` are all the variety's days, which say
+   whether a day teaches or checks recognition. */
+function dayGroups(photos, days, today, name) {
+  const shown = [...new Set(photos.map((photo) => photo.day))].sort().reverse();
+  return shown.map((day) => {
+    const own = photos.filter((photo) => photo.day === day);
+    const role = isLearningDay(days, day) ? t('roleLearn') : t('roleCheck');
+    return [
+      h('h2', { class: 'day-head' },
+        h('span', {}, day === today ? t('today') : showDay(day, true)),
+        h('span', { class: 'day-meta' }, `${photosText(own.length)} · ${role}`)),
+      photoGrid(own, name),
+    ];
+  });
+}
+
+const cleanName = (text) => text.trim().replace(/\s+/g, ' ').slice(0, 60);
 
 function nextShot(variety, photos, today) {
   const todays = photos.filter((photo) => photo.day === today).sort((a, b) => a.takenAt.localeCompare(b.takenAt));
@@ -169,17 +244,6 @@ function forgetThumb(id) {
   state.thumbs.delete(id);
 }
 
-function tracker(counts, current) {
-  return h('div', { class: 'tracker' }, ['day1', 'day2', 'test'].map((key) => {
-    const share = Math.min(100, Math.round((counts[key] / GOALS[key]) * 100));
-    const done = counts[key] >= GOALS[key];
-    return h('div', { class: `step${key === current ? ' current' : ''}${done ? ' done' : ''}` },
-      h('span', { class: 'step-label' }, t(key)),
-      h('span', { class: 'step-count' }, `${counts[key]}/${GOALS[key]}`),
-      h('span', { class: 'step-bar' }, h('span', { style: `width:${share}%` })));
-  }));
-}
-
 function installBanner() {
   if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) return null;
   try { if (localStorage.getItem('install-dismissed')) return null; } catch (_) { /* optional */ }
@@ -204,33 +268,41 @@ function installBanner() {
 }
 
 async function renderHome() {
-  const [varieties, photos] = await Promise.all([store.listVarieties(), store.listPhotos()]);
+  const [varieties, photos, trees] = await Promise.all([store.listVarieties(), store.listPhotos(), store.listTrees()]);
   if (!varieties.length) {
     return [
       installBanner(),
       h('h1', {}, t('emptyTitle')),
       h('p', { class: 'lead' }, t('emptyLead')),
       h('h2', {}, t('planTitle')),
-      h('ol', { class: 'plan' }, h('li', {}, t('plan1')), h('li', {}, t('plan2')), h('li', {}, t('plan3'))),
+      h('ol', { class: 'plan' }, ['planTree', 'plan1', 'plan2', 'plan3'].map((key) => h('li', {}, t(key)))),
       h('div', { class: 'dock' }, h('a', { class: 'button primary', href: '#/add' }, t('addVarieties'))),
     ];
   }
-  const pending = photos.filter((photo) => !photo.exportedAt).length;
+  const pending = photos.filter((photo) => !photo.exportedAt).length
+    + trees.filter((tree) => tree.photo && !tree.exportedAt).length;
   const collator = new Intl.Collator(state.lang);
   const cards = [...varieties].sort((a, b) => collator.compare(a.name, b.name)).map((variety) => {
     const own = photos.filter((photo) => photo.varietyId === variety.id);
-    const { counts, complete, days } = summarize(own);
+    const treeCount = trees.filter((tree) => tree.varietyId === variety.id).length;
+    const { days, complete, progress } = summarize(own);
     const status = complete ? t('complete') : own.length ? photosText(own.length) : t('notStarted');
+    const facts = [
+      days.length > 0 && counted('day', days.length),
+      treeCount > 0 && counted('tree', treeCount),
+      days.length > 0 && t('lastDay', { day: showDay(days[days.length - 1]) }),
+    ].filter(Boolean).join(' · ');
     return h('li', {}, h('a', { class: 'card', href: `#/variety/${variety.id}` },
       h('span', { class: 'card-head' },
         h('span', { class: 'card-name' }, variety.name),
         h('span', { class: `card-status${complete ? ' ok' : ''}` }, status)),
-      tracker(counts, complete ? null : stageFor(days, localDay()))));
+      meter(progress),
+      facts && h('span', { class: 'card-line' }, facts)));
   });
   return [
     installBanner(),
     h('h1', {}, t('homeTitle')),
-    photos.length > 0 && h('a', { class: `backup-strip${pending ? ' due' : ''}`, href: '#/backup' },
+    (photos.length > 0 || trees.some((tree) => tree.photo)) && h('a', { class: `backup-strip${pending ? ' due' : ''}`, href: '#/backup' },
       h('span', {}, pending ? t('toBackup', { photos: photosText(pending) }) : t('allSaved')),
       h('span', { class: 'strip-action' }, t('backupAction'))),
     h('ul', { class: 'cards' }, cards),
@@ -283,6 +355,7 @@ async function capture(event, variety, shot, replaces) {
       takenAt: now.toISOString(),
       appleNo: shot.apple,
       view: shot.view,
+      treeId: shot.treeId || null,
       width: processed.width,
       height: processed.height,
       size: processed.size,
@@ -316,6 +389,50 @@ async function capture(event, variety, shot, replaces) {
   }
 }
 
+/* Opens a tree photo from the camera, then hands it to `work` to be saved. */
+async function withTreePicture(event, work) {
+  const input = event.target;
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file || state.busy) return;
+  state.busy = true;
+  render();
+  try {
+    let processed;
+    try {
+      processed = await processPhoto(file);
+    } catch (_) {
+      toast(t('errorRead'));
+      return;
+    }
+    const picture = {
+      takenAt: new Date().toISOString(),
+      width: processed.width,
+      height: processed.height,
+      size: processed.size,
+      crc: processed.crc,
+    };
+    try {
+      await work(picture, processed);
+    } catch (error) {
+      toast(error && error.name === 'QuotaExceededError' ? t('errorFull') : t('errorSave'));
+      return;
+    }
+    state.backup = null;
+    navigator.storage?.persist?.().catch(() => {});
+  } finally {
+    state.busy = false;
+    render();
+  }
+}
+
+function captureTree(event, tree) {
+  return withTreePicture(event, async (picture, processed) => {
+    await store.putTreeWithPicture({ ...tree, photo: picture, exportedAt: null }, processed.blob, processed.thumb);
+    forgetThumb(tree.id);
+  });
+}
+
 function cameraButton(label, className, onchange) {
   return h('label', { class: `button ${className}${state.busy ? ' is-busy' : ''}`, 'aria-disabled': state.busy ? 'true' : null },
     h('span', {}, state.busy ? t('saving') : label),
@@ -332,14 +449,30 @@ function photoGrid(photos, name) {
 async function renderVariety(id) {
   const variety = await store.getVariety(id);
   if (!variety) return missingScreen();
-  const photos = (await store.photosOf(id)).sort((a, b) => b.takenAt.localeCompare(a.takenAt));
+  const [all, trees] = await Promise.all([store.photosOf(id), store.treesOf(id)]);
+  const photos = all.sort((a, b) => b.takenAt.localeCompare(a.takenAt));
+  trees.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const today = localDay();
-  const { counts, days, complete } = summarize(photos);
-  const stage = stageFor(days, today);
-  const shot = nextShot(variety, photos, today);
+  const summary = summarize(photos);
+  const tip = advice(summary, today);
+  const tree = currentTree(variety, trees);
+  const shot = { ...nextShot(variety, photos, today), treeId: tree?.id ?? null };
   const todays = photos.filter((photo) => photo.day === today);
-  const earlier = photos.filter((photo) => photo.day !== today);
-  const goalMet = counts[stage] >= GOALS[stage];
+
+  const treePrompt = !trees.length && !variety.treeLater && h('section', { class: 'prompt' },
+    h('strong', {}, t('treePromptTitle')),
+    h('p', {}, t('treePromptLead')),
+    h('div', { class: 'notice-actions' },
+      h('a', { class: 'small primary', href: `#/addtree/${id}` }, t('addTreeButton')),
+      h('button', {
+        class: 'small',
+        type: 'button',
+        onclick: async () => { await store.putVariety({ ...variety, treeLater: true }); render(); },
+      }, t('dismiss'))));
+  const chooseTree = async (treeId) => {
+    await store.putVariety({ ...variety, currentTreeId: treeId });
+    render();
+  };
 
   const lastPhoto = state.last?.varietyId === id ? todays.find((photo) => photo.id === state.last.id) : null;
   const feedback = lastPhoto && h('section', { class: `feedback${lastPhoto.warnings.length ? ' warn' : ''}` },
@@ -351,7 +484,7 @@ async function renderVariety(id) {
       t('retake'),
       h('input', {
         type: 'file', accept: 'image/*', capture: 'environment', disabled: state.busy,
-        onchange: (event) => capture(event, variety, { apple: lastPhoto.appleNo, view: lastPhoto.view }, lastPhoto),
+        onchange: (event) => capture(event, variety, { apple: lastPhoto.appleNo, view: lastPhoto.view, treeId: lastPhoto.treeId }, lastPhoto),
       })));
 
   const selector = h('div', { class: 'views', role: 'group', 'aria-label': t('chooseView') }, VIEWS.map((name) => h('button', {
@@ -391,19 +524,18 @@ async function renderVariety(id) {
 
   return [
     h('h1', { class: 'variety-title' }, variety.name),
-    h('p', { class: `stage stage-${stage}` }, t(`stage_${stage}`)),
-    tracker(counts, complete ? null : stage),
-    complete && h('p', { class: 'goal ok' }, t('allDone')),
-    !complete && goalMet && h('p', { class: 'goal' }, t('needNewDay')),
+    h('p', { class: `advice${tip.ok ? ' ok' : ''}` }, tip.text),
+    meter(summary.progress),
+    treePrompt,
     feedback,
     h('section', { class: 'shot' },
       h('p', { class: 'shot-apple' }, t('apple', { n: shot.apple })),
       h('p', { class: 'shot-hint' }, t(`hint_${shot.view}`)),
+      trees.length > 0 && treePicker(trees, tree, chooseTree),
       selector),
-    todays.length > 0 && h('h2', {}, `${t('todayPhotos')} (${todays.length})`),
-    todays.length > 0 && photoGrid(todays, variety.name),
-    earlier.length > 0 && h('h2', {}, `${t('earlierPhotos')} (${earlier.length})`),
-    earlier.length > 0 && photoGrid(earlier, variety.name),
+    (trees.length > 0 || variety.treeLater) && h('h2', {}, t('treesTitle')),
+    (trees.length > 0 || variety.treeLater) && treeTiles(trees, photos, id),
+    dayGroups(photos, summary.days, today, variety.name),
     h('details', { class: 'fold' },
       h('summary', {}, t('tipsTitle')),
       h('ul', { class: 'tips' }, ['tip1', 'tip2', 'tip3', 'tip4'].map((key) => h('li', {}, t(key))))),
@@ -423,10 +555,16 @@ async function renderVariety(id) {
 async function renderPhoto(id) {
   const photo = await store.getPhoto(id);
   if (!photo) return missingScreen();
-  const variety = await store.getVariety(photo.varietyId);
-  const blob = await store.getImage(id);
+  const [variety, trees, blob] = await Promise.all([store.getVariety(photo.varietyId), store.treesOf(photo.varietyId), store.getImage(id)]);
+  if (!variety) return missingScreen();
+  trees.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const tree = trees.find((item) => item.id === photo.treeId) ?? null;
   if (state.fullUrl) URL.revokeObjectURL(state.fullUrl);
   state.fullUrl = blob ? URL.createObjectURL(blob) : null;
+  const moveTo = async (treeId) => {
+    await store.putPhoto({ ...photo, treeId: treeId || null });
+    render();
+  };
   const remove = async () => {
     if (!await confirmAction(t('deletePhotoAsk'))) return;
     await store.deletePhoto(id);
@@ -438,10 +576,126 @@ async function renderPhoto(id) {
   };
   return [
     h('h1', { class: 'variety-title' }, variety.name),
-    h('p', { class: 'lead' }, t('photoMeta', { day: showDay(photo.day), apple: photo.appleNo, view: t(`view_${photo.view}`) })),
+    h('p', { class: 'lead' }, t('photoMeta', { day: showDay(photo.day, true), apple: photo.appleNo, view: t(`view_${photo.view}`) })),
     state.fullUrl && h('img', { class: 'full', src: state.fullUrl, alt: variety.name }),
     photo.warnings.length > 0 && h('p', { class: 'goal' }, photo.warnings.map((key) => t(`warn_${key}`)).join(' ')),
+    trees.length > 0 && h('div', { class: 'photo-tree' }, treePicker(trees, tree, moveTo)),
     h('div', { class: 'actions' }, h('button', { class: 'button danger-outline', type: 'button', onclick: remove }, t('deletePhoto'))),
+  ];
+}
+
+async function renderTree(id) {
+  const tree = await store.getTree(id);
+  if (!tree) return missingScreen();
+  const [variety, all, blob] = await Promise.all([
+    store.getVariety(tree.varietyId),
+    store.photosOf(tree.varietyId),
+    tree.photo ? store.getImage(id) : null,
+  ]);
+  if (!variety) return missingScreen();
+  const photos = all.filter((photo) => photo.treeId === id).sort((a, b) => b.takenAt.localeCompare(a.takenAt));
+  const { days } = summarize(all);
+  if (state.fullUrl) URL.revokeObjectURL(state.fullUrl);
+  state.fullUrl = blob ? URL.createObjectURL(blob) : null;
+
+  const labelField = h('input', { id: 'tree-label', type: 'text', value: tree.label, maxLength: 60, autocapitalize: 'sentences' });
+  const rename = async (event) => {
+    event.preventDefault();
+    const label = cleanName(labelField.value);
+    if (!label || label === tree.label) return;
+    await store.putTree({ ...tree, label });
+    toast(t('treeRenamed'));
+    render();
+  };
+  const remove = async () => {
+    const ask = photos.length
+      ? t('deleteTreeAsk', { name: tree.label, photos: photosText(photos.length) })
+      : t('deleteTreeAskBare', { name: tree.label });
+    if (!await confirmAction(ask)) return;
+    await store.deleteTree(tree);
+    forgetThumb(id);
+    state.backup = null;
+    toast(t('treeDeleted'));
+    location.replace(`#/variety/${variety.id}`);
+  };
+
+  return [
+    h('h1', { class: 'variety-title' }, tree.label),
+    h('p', { class: 'lead' }, `${variety.name} · ${t('applesFromTree', { photos: photosText(photos.length) })}`),
+    state.fullUrl
+      ? h('img', { class: 'full', src: state.fullUrl, alt: t('treePictureAlt', { name: tree.label }) })
+      : h('p', { class: 'caution' }, t('noTreePicture')),
+    h('div', { class: 'actions' },
+      cameraButton(tree.photo ? t('retakeTree') : t('takeTree'), tree.photo ? '' : 'primary', (event) => captureTree(event, tree))),
+    photos.length ? dayGroups(photos, days, localDay(), variety.name) : h('p', { class: 'caution' }, t('noApplesFromTree')),
+    h('details', { class: 'fold' },
+      h('summary', {}, t('manageTree')),
+      h('form', { class: 'manage', onsubmit: rename },
+        h('label', { class: 'field-label', for: 'tree-label' }, t('treeNameLabel')),
+        labelField,
+        h('button', { class: 'button', type: 'submit' }, t('rename')),
+        h('button', { class: 'button danger-outline', type: 'button', onclick: remove }, t('deleteTree')))),
+  ];
+}
+
+async function renderAddTree(varietyId) {
+  const variety = await store.getVariety(varietyId);
+  if (!variety) return missingScreen();
+  const [trees, photos] = await Promise.all([store.treesOf(varietyId), store.photosOf(varietyId)]);
+  const fallback = t('treeDefault', { n: trees.length + 1 });
+  // Kept in `state` so that what was typed survives the redraw while a photo is being saved.
+  const draft = state.treeDraft?.varietyId === varietyId ? state.treeDraft : { varietyId, label: fallback, place: false };
+  state.treeDraft = draft;
+  const unplaced = photos.filter((photo) => !photo.treeId).length;
+
+  const labelField = h('input', {
+    id: 'tree-label', type: 'text', value: draft.label, maxLength: 60, autocapitalize: 'sentences',
+    oninput: (event) => { draft.label = event.target.value; },
+  });
+  const newTree = () => ({
+    id: store.newId(),
+    varietyId,
+    label: cleanName(draft.label) || fallback,
+    createdAt: new Date().toISOString(),
+    photo: null,
+    exportedAt: null,
+  });
+  const finish = async (tree) => {
+    if (draft.place && unplaced > 0) await store.placeUnplaced(varietyId, tree.id);
+    const current = await store.getVariety(varietyId);
+    if (current) await store.putVariety({ ...current, currentTreeId: tree.id });
+    state.treeDraft = null;
+    toast(t('treeAdded'));
+    location.replace(`#/variety/${varietyId}`);
+  };
+  const withPhoto = (event) => withTreePicture(event, async (picture, processed) => {
+    const tree = { ...newTree(), photo: picture };
+    await store.putTreeWithPicture(tree, processed.blob, processed.thumb);
+    await finish(tree);
+  });
+  const withoutPhoto = async () => {
+    if (state.busy) return;
+    const tree = newTree();
+    try {
+      await store.putTree(tree);
+    } catch (_) {
+      toast(t('errorSave'));
+      return;
+    }
+    await finish(tree);
+  };
+
+  return [
+    h('h1', {}, t('addTreeTitle')),
+    h('p', { class: 'lead' }, t('addTreeLead', { name: variety.name })),
+    h('label', { class: 'field-label', for: 'tree-label' }, t('treeNameLabel')),
+    labelField,
+    unplaced > 0 && h('label', { class: 'check' },
+      h('input', { type: 'checkbox', checked: draft.place, onchange: (event) => { draft.place = event.target.checked; } }),
+      h('span', {}, t(trees.length ? 'placeUnplaced' : 'placeExisting', { photos: photosText(unplaced) }))),
+    h('div', { class: 'actions' },
+      cameraButton(t('takeTree'), 'primary', withPhoto),
+      h('button', { class: 'button', type: 'button', disabled: state.busy, onclick: withoutPhoto }, t('addWithoutPhoto'))),
   ];
 }
 
@@ -462,19 +716,26 @@ function saveFile(file, share) {
 }
 
 async function renderBackup() {
-  const [photos, varieties, estimate, persisted] = await Promise.all([
+  const [photos, varieties, trees, estimate, persisted] = await Promise.all([
     store.listPhotos(),
     store.listVarieties(),
+    store.listTrees(),
     navigator.storage?.estimate?.().catch(() => null) ?? null,
     navigator.storage?.persisted?.().catch(() => false) ?? false,
   ]);
+  // Tree photos are backed up with the apple photos and counted with them.
+  const pictured = trees.filter((tree) => tree.photo);
   const pending = photos.filter((photo) => !photo.exportedAt);
+  const pendingTrees = pictured.filter((tree) => !tree.exportedAt);
   const chosen = state.includeAll ? photos : pending;
+  const chosenTrees = state.includeAll ? pictured : pendingTrees;
+  const total = chosen.length + chosenTrees.length;
+  const used = photos.reduce((sum, photo) => sum + photo.size, 0) + pictured.reduce((sum, tree) => sum + tree.photo.size, 0);
   const prepare = async () => {
     state.preparing = true;
     render();
     try {
-      state.backup = await buildExport({ chosen, allPhotos: photos, varieties, getImage: store.getImage });
+      state.backup = await buildExport({ chosen, chosenTrees, allPhotos: photos, varieties, trees, getImage: store.getImage });
     } catch (_) {
       toast(t('errorExport'));
     } finally {
@@ -494,9 +755,9 @@ async function renderBackup() {
     h('h1', {}, t('backupTitle')),
     h('p', { class: 'lead' }, t('backupLead')),
     h('dl', { class: 'stats' },
-      h('div', {}, h('dt', {}, t('statPhotos')), h('dd', {}, String(photos.length))),
-      h('div', {}, h('dt', {}, t('statPending')), h('dd', {}, String(pending.length))),
-      h('div', {}, h('dt', {}, t('statSpace')), h('dd', {}, showSize(photos.reduce((sum, photo) => sum + photo.size, 0) || (estimate?.usage ?? 0))))),
+      h('div', {}, h('dt', {}, t('statPhotos')), h('dd', {}, String(photos.length + pictured.length))),
+      h('div', {}, h('dt', {}, t('statPending')), h('dd', {}, String(pending.length + pendingTrees.length))),
+      h('div', {}, h('dt', {}, t('statSpace')), h('dd', {}, showSize(used || (estimate?.usage ?? 0))))),
     h('p', { class: persisted ? 'protected yes' : 'protected' }, persisted ? t('protectedYes') : t('protectedNo')),
     h('label', { class: 'check' },
       h('input', {
@@ -506,9 +767,9 @@ async function renderBackup() {
       }),
       h('span', {}, t('includeAll'))),
     !list.length && h('div', { class: 'actions' },
-      chosen.length
+      total
         ? h('button', { class: 'button primary', type: 'button', disabled: state.preparing, onclick: prepare },
-          state.preparing ? t('preparing') : t('prepare', { photos: photosText(chosen.length) }))
+          state.preparing ? t('preparing') : t('prepare', { photos: photosText(total) }))
         : h('p', { class: 'goal ok' }, t('nothingToSave'))),
     state.backup?.missing.length > 0 && h('p', { class: 'goal' }, t('missing', { n: state.backup.missing.length })),
     list.length > 0 && h('ul', { class: 'files' }, list.map((file, index) => h('li', { class: file.confirmed ? 'saved' : '' },
@@ -555,17 +816,22 @@ async function render() {
   backLink.hidden = !screen;
   backLink.setAttribute('aria-label', t('back'));
   backLink.textContent = '‹';
-  backLink.href = screen === 'photo' ? `#/variety/${(await store.getPhoto(id))?.varietyId ?? ''}` : '#/';
+  const parent = screen === 'photo' ? (await store.getPhoto(id))?.varietyId
+    : screen === 'tree' ? (await store.getTree(id))?.varietyId
+      : screen === 'addtree' ? id : null;
+  backLink.href = parent ? `#/variety/${parent}` : '#/';
   let nodes;
   if (screen === 'add') nodes = renderAdd();
   else if (screen === 'variety') nodes = await renderVariety(id);
   else if (screen === 'photo') nodes = await renderPhoto(id);
+  else if (screen === 'tree') nodes = await renderTree(id);
+  else if (screen === 'addtree') nodes = await renderAddTree(id);
   else if (screen === 'backup') nodes = await renderBackup();
   else nodes = await renderHome();
   if (token !== state.token) return;
   const open = [...view.querySelectorAll('details')].map((item) => item.open);
   const scroll = window.scrollY;
-  view.replaceChildren(...nodes.filter(Boolean));
+  view.replaceChildren(...nodes.flat(3).filter(Boolean));
   view.querySelectorAll('details').forEach((item, index) => { item.open = Boolean(open[index]); });
   window.scrollTo(0, render.routeChanged ? 0 : scroll);
   render.routeChanged = false;
@@ -574,6 +840,7 @@ async function render() {
 window.addEventListener('hashchange', () => {
   render.routeChanged = true;
   state.viewChoice = null;
+  state.treeDraft = null;
   render();
 });
 langButton.addEventListener('click', () => {

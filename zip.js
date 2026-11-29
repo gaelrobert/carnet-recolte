@@ -94,23 +94,37 @@ const stampName = (date) => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
 };
 
-export async function buildExport({ chosen, allPhotos, varieties, getImage, limit = PART_LIMIT, now = new Date() }) {
+/* `photos` in the manifest lists apple photos only, as Pomologue reads them. Version 2 adds `trees`: every
+   tree with its variety and name, and `file` when its picture is in this part (under arbres/). An apple
+   photo names its tree with `treeId` and `tree`, or null when no tree was given. */
+export async function buildExport({
+  chosen, chosenTrees = [], allPhotos, varieties, trees = [], getImage, limit = PART_LIMIT, now = new Date(),
+}) {
   const names = new Map(varieties.map((variety) => [variety.id, variety]));
+  const treeById = new Map(trees.map((tree) => [tree.id, tree]));
   const roles = rolesByPhoto(allPhotos);
-  const ordered = [...chosen].sort((a, b) => (
-    names.get(a.varietyId).name.localeCompare(names.get(b.varietyId).name) || a.takenAt.localeCompare(b.takenAt)
+  const items = [
+    ...chosen.map((photo) => ({ kind: 'photo', record: photo, varietyId: photo.varietyId, takenAt: photo.takenAt, size: photo.size })),
+    ...chosenTrees.filter((tree) => tree.photo && names.has(tree.varietyId)).map((tree) => (
+      { kind: 'tree', record: tree, varietyId: tree.varietyId, takenAt: tree.photo.takenAt, size: tree.photo.size })),
+  ];
+  // Each variety's trees come first, then its apple photos in the order they were taken.
+  const ordered = items.sort((a, b) => (
+    names.get(a.varietyId).name.localeCompare(names.get(b.varietyId).name)
+    || (a.kind === b.kind ? 0 : a.kind === 'tree' ? -1 : 1)
+    || a.takenAt.localeCompare(b.takenAt)
   ));
   const groups = [];
   let current = [];
   let size = 0;
-  for (const photo of ordered) {
-    if (current.length && size + photo.size > limit) {
+  for (const item of ordered) {
+    if (current.length && size + item.size > limit) {
       groups.push(current);
       current = [];
       size = 0;
     }
-    current.push(photo);
-    size += photo.size;
+    current.push(item);
+    size += item.size;
   }
   if (current.length) groups.push(current);
 
@@ -119,12 +133,21 @@ export async function buildExport({ chosen, allPhotos, varieties, getImage, limi
   for (let index = 0; index < groups.length; index += 1) {
     const entries = [];
     const listed = [];
-    for (const photo of groups[index]) {
-      const image = await getImage(photo.id);
-      if (!image) { missing.push(photo.id); continue; }
-      const variety = names.get(photo.varietyId);
+    const treeFiles = new Map();
+    for (const { kind, record } of groups[index]) {
+      const image = await getImage(record.id);
+      if (!image) { missing.push(record.id); continue; }
+      const variety = names.get(record.varietyId);
+      const folder = `${slug(variety.name)}-${variety.id.slice(0, 6)}`;
+      if (kind === 'tree') {
+        const file = `arbres/${folder}/${slug(record.label)}_${record.id.slice(0, 8)}.jpg`;
+        entries.push({ name: file, data: image, size: image.size, crc: record.photo.crc, date: new Date(record.photo.takenAt) });
+        treeFiles.set(record.id, file);
+        continue;
+      }
+      const photo = record;
       const apple = String(photo.appleNo).padStart(2, '0');
-      const file = `images/${slug(variety.name)}-${variety.id.slice(0, 6)}/${photo.day}_pomme-${apple}_${photo.view}_${photo.id.slice(0, 8)}.jpg`;
+      const file = `images/${folder}/${photo.day}_pomme-${apple}_${photo.view}_${photo.id.slice(0, 8)}.jpg`;
       entries.push({ name: file, data: image, size: image.size, crc: photo.crc, date: new Date(photo.takenAt) });
       listed.push({
         file,
@@ -137,6 +160,8 @@ export async function buildExport({ chosen, allPhotos, varieties, getImage, limi
         appleGroup: `${variety.id}:${photo.day}:${photo.appleNo}`,
         view: photo.view,
         role: roles.get(photo.id),
+        treeId: treeById.has(photo.treeId) ? photo.treeId : null,
+        tree: treeById.get(photo.treeId)?.label ?? null,
         width: photo.width,
         height: photo.height,
         sharpness: photo.sharpness,
@@ -144,13 +169,25 @@ export async function buildExport({ chosen, allPhotos, varieties, getImage, limi
         warnings: photo.warnings,
       });
     }
+    const treeList = trees.filter((tree) => names.has(tree.varietyId)).map((tree) => ({
+      id: tree.id,
+      variety: names.get(tree.varietyId).name,
+      varietyId: tree.varietyId,
+      label: tree.label,
+      createdAt: tree.createdAt,
+      file: treeFiles.get(tree.id) ?? null,
+      takenAt: tree.photo?.takenAt ?? null,
+      width: tree.photo?.width ?? null,
+      height: tree.photo?.height ?? null,
+    }));
     const manifest = encoder.encode(JSON.stringify({
       format: 'carnet-recolte',
-      version: 1,
+      version: 2,
       exportedAt: now.toISOString(),
       part: index + 1,
       parts: groups.length,
       photos: listed,
+      trees: treeList,
     }, null, 1));
     entries.unshift({ name: 'manifest.json', data: manifest, size: manifest.length, crc: crc32(manifest), date: now });
     const blob = buildZip(entries);
@@ -158,8 +195,8 @@ export async function buildExport({ chosen, allPhotos, varieties, getImage, limi
       name: `recolte-${stampName(now)}-${index + 1}-sur-${groups.length}.zip`,
       blob,
       size: blob.size,
-      count: listed.length,
-      ids: listed.map((photo) => photo.id),
+      count: listed.length + treeFiles.size,
+      ids: [...listed.map((photo) => photo.id), ...treeFiles.keys()],
       sent: false,
       confirmed: false,
     });
