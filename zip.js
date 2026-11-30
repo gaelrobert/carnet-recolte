@@ -166,6 +166,7 @@ export async function buildExport({
         height: photo.height,
         sharpness: photo.sharpness,
         brightness: photo.brightness,
+        framing: photo.framing ?? null,
         warnings: photo.warnings,
       });
     }

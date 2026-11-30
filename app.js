@@ -362,6 +362,7 @@ async function capture(event, variety, shot, replaces) {
       crc: processed.crc,
       sharpness: processed.sharpness,
       brightness: processed.brightness,
+      framing: processed.framing,
       warnings: processed.warnings,
       exportedAt: null,
     };
@@ -385,8 +386,10 @@ async function capture(event, variety, shot, replaces) {
     navigator.storage?.persist?.().catch(() => {});
   } finally {
     state.busy = false;
-    render();
+    await render();
   }
+  // A warning scrolled out of sight is no warning: bring it into view.
+  if (state.last?.warnings.length) document.querySelector('.feedback')?.scrollIntoView({ block: 'nearest' });
 }
 
 /* Opens a tree photo from the camera, then hands it to `work` to be saved. */
@@ -475,12 +478,15 @@ async function renderVariety(id) {
   };
 
   const lastPhoto = state.last?.varietyId === id ? todays.find((photo) => photo.id === state.last.id) : null;
-  const feedback = lastPhoto && h('section', { class: `feedback${lastPhoto.warnings.length ? ' warn' : ''}` },
+  // With a problem, the problem is the headline: "Photo saved" first read as all being well.
+  const warned = lastPhoto?.warnings.length > 0;
+  const feedback = lastPhoto && h('section', { class: `feedback${warned ? ' warn' : ''}`, role: warned ? 'alert' : null },
     thumbImage(lastPhoto, ''),
     h('div', { class: 'feedback-text' },
-      h('strong', {}, t('savedShot')),
-      lastPhoto.warnings.length > 0 && h('p', {}, `${lastPhoto.warnings.map((key) => t(`warn_${key}`)).join(' ')} ${t('retakeAdvice')}`)),
-    h('label', { class: `small${lastPhoto.warnings.length ? ' primary' : ''}` },
+      h('strong', {}, warned ? t('retakeTitle') : t('savedShot')),
+      warned && h('p', {}, lastPhoto.warnings.map((key) => t(`warn_${key}`)).join(' ')),
+      warned && h('p', { class: 'feedback-kept' }, t('keptMeanwhile'))),
+    h('label', { class: `small${warned ? ' primary' : ''}` },
       t('retake'),
       h('input', {
         type: 'file', accept: 'image/*', capture: 'environment', disabled: state.busy,

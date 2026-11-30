@@ -266,7 +266,10 @@ h2 { margin: 24px 0 8px; font: 700 18px/1.3 var(--serif); }
   border-radius: 10px;
   background: var(--card);
 }
-.feedback.warn { border-color: var(--warn); background: var(--warn-soft); }
+/* A photo to retake must stand out: a thick russet border, and the headline in russet. */
+.feedback.warn { border: 2px solid var(--russet); padding: 7px; background: var(--warn-soft); }
+.feedback.warn strong { color: var(--russet); font-size: 17px; }
+.feedback-kept { color: var(--muted); font-size: 13px; }
 .feedback img { flex: none; width: 60px; height: 60px; border-radius: 6px; object-fit: cover; background: var(--line); }
 .feedback-text { flex: 1; min-width: 0; font-size: 15px; line-height: 1.3; }
 .feedback-text p { margin: 2px 0 0; }

@@ -6,7 +6,8 @@ const PREFIX = 'carnet-recolte-';
 // v8: thumbnails get a fixed size instead of aspect-ratio, and are no longer lazy-loaded.
 // v9: trees for each variety, and picking days shown by date (storage moves to version 3).
 // v10: new icon, a wooden apple crate.
-const CACHE = `${PREFIX}v10`;
+// v11: photos checked for an apple off centre or too far away; warnings shown as the headline.
+const CACHE = `${PREFIX}v11`;
 const SHELL = [
   './',
   'index.html',
